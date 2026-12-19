@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-lattice"
+version = "0.1.0"
+description = "Zero-dependency runtime Information-Flow Control (IFC), cryptographic MCP manifest attestation, multi-encoding exfiltration detection, and tamper-evident forensic proxy for Model Context Protocol (MCP) agents."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [
+  { name = "Jacob William Dishongh" }
+]
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "information-flow-control",
+  "ai-security",
+  "agentic-security",
+  "bell-lapadula",
+  "biba",
+  "prompt-injection",
+  "taint-tracking",
+  "security-proxy",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security",
+  "Topic :: Security :: Cryptography",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://jdishongh3.github.io/mcp-lattice/"
+Repository = "https://github.com/jdishongh3/mcp-lattice"
+Documentation = "https://jdishongh3.github.io/mcp-lattice/"
+"Live Forensic Demo" = "https://jdishongh3.github.io/mcp-lattice/demo-report.html"
+Issues = "https://github.com/jdishongh3/mcp-lattice/issues"
+
+[project.scripts]
+mcp-lattice = "mcp_lattice.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

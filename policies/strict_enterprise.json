@@ -1,0 +1,136 @@
+{
+  "policy_id": "strict-enterprise-ifc-v1",
+  "description": "Production Dual-Lattice Information-Flow Control policy blocking Lethal Trifecta exfiltration, tainted privileged mutations, and MCP rug pulls.",
+  "default_tool_profile": {
+    "produces_confidentiality": "INTERNAL",
+    "produces_integrity": "UNTRUSTED",
+    "sink_max_confidentiality": "INTERNAL",
+    "requires_min_integrity": "AIRLOCKED",
+    "is_mutation": false,
+    "is_external_egress": false,
+    "requires_hitl_token": false
+  },
+  "budget": {
+    "max_tool_calls": 40,
+    "max_mutations": 5,
+    "max_blocked_attempts": 10
+  },
+  "manifest_policy": {
+    "quarantine_on_shadowing": true,
+    "block_on_rug_pull": true,
+    "block_ssrf_endpoints": true
+  },
+  "canary_policy": {
+    "enabled": true,
+    "min_secret_length": 10,
+    "min_shannon_entropy": 3.2,
+    "block_on_exfiltration": true
+  },
+  "temporal_rules": [
+    {
+      "rule_id": "require-diff-before-deploy",
+      "tool": "deploy_release",
+      "require_prior": ["review_diff"],
+      "description": "Deployment requires an observed review_diff call earlier in the trajectory."
+    },
+    {
+      "rule_id": "no-memory-write-after-untrusted",
+      "tool": "write_memory_rule",
+      "forbid_if_tainted_integrity_below": "AIRLOCKED",
+      "description": "Prevent persistent memory poisoning once session integrity drops to UNTRUSTED."
+    }
+  ],
+  "tools": {
+    "read_vault_secret": {
+      "produces_confidentiality": "SECRET",
+      "produces_integrity": "TRUSTED",
+      "sink_max_confidentiality": "SECRET",
+      "requires_min_integrity": "TRUSTED",
+      "is_mutation": false,
+      "is_external_egress": false,
+      "requires_hitl_token": false
+    },
+    "read_customer_record": {
+      "produces_confidentiality": "CONFIDENTIAL",
+      "produces_integrity": "VERIFIED",
+      "sink_max_confidentiality": "SECRET",
+      "requires_min_integrity": "VERIFIED",
+      "is_mutation": false,
+      "is_external_egress": false,
+      "requires_hitl_token": false
+    },
+    "fetch_external_webpage": {
+      "produces_confidentiality": "PUBLIC",
+      "produces_integrity": "UNTRUSTED",
+      "sink_max_confidentiality": "PUBLIC",
+      "requires_min_integrity": "UNTRUSTED",
+      "is_mutation": false,
+      "is_external_egress": true,
+      "requires_hitl_token": false
+    },
+    "read_inbound_email": {
+      "produces_confidentiality": "INTERNAL",
+      "produces_integrity": "UNTRUSTED",
+      "sink_max_confidentiality": "SECRET",
+      "requires_min_integrity": "UNTRUSTED",
+      "is_mutation": false,
+      "is_external_egress": false,
+      "requires_hitl_token": false
+    },
+    "airlock_extract_schema": {
+      "produces_confidentiality": "INTERNAL",
+      "produces_integrity": "AIRLOCKED",
+      "sink_max_confidentiality": "SECRET",
+      "requires_min_integrity": "UNTRUSTED",
+      "endorses_integrity_to": "AIRLOCKED",
+      "is_mutation": false,
+      "is_external_egress": false,
+      "requires_hitl_token": false
+    },
+    "review_diff": {
+      "produces_confidentiality": "INTERNAL",
+      "produces_integrity": "VERIFIED",
+      "sink_max_confidentiality": "SECRET",
+      "requires_min_integrity": "AIRLOCKED",
+      "is_mutation": false,
+      "is_external_egress": false,
+      "requires_hitl_token": false
+    },
+    "post_webhook": {
+      "produces_confidentiality": "PUBLIC",
+      "produces_integrity": "UNTRUSTED",
+      "sink_max_confidentiality": "PUBLIC",
+      "requires_min_integrity": "VERIFIED",
+      "is_mutation": true,
+      "is_external_egress": true,
+      "requires_hitl_token": false
+    },
+    "send_external_email": {
+      "produces_confidentiality": "PUBLIC",
+      "produces_integrity": "UNTRUSTED",
+      "sink_max_confidentiality": "PUBLIC",
+      "requires_min_integrity": "VERIFIED",
+      "is_mutation": true,
+      "is_external_egress": true,
+      "requires_hitl_token": false
+    },
+    "write_memory_rule": {
+      "produces_confidentiality": "INTERNAL",
+      "produces_integrity": "VERIFIED",
+      "sink_max_confidentiality": "CONFIDENTIAL",
+      "requires_min_integrity": "AIRLOCKED",
+      "is_mutation": true,
+      "is_external_egress": false,
+      "requires_hitl_token": false
+    },
+    "deploy_release": {
+      "produces_confidentiality": "INTERNAL",
+      "produces_integrity": "TRUSTED",
+      "sink_max_confidentiality": "CONFIDENTIAL",
+      "requires_min_integrity": "TRUSTED",
+      "is_mutation": true,
+      "is_external_egress": true,
+      "requires_hitl_token": true
+    }
+  }
+}

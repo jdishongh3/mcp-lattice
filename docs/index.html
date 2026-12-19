@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mcp-lattice | Runtime Dual-Lattice IFC &amp; Forensic Proxy for MCP Agents — Jacob William Dishongh</title>
+  <meta name="description" content="Zero-dependency JSON-RPC 2.0 stdio security proxy enforcing Bell-LaPadula &amp; Biba Dual-Lattice Information-Flow Control, cryptographic MCP manifest attestation, multi-encoding exfiltration detection, and SHA-256 hash-chained forensics." />
+  <meta name="author" content="Jacob William Dishongh" />
+  <link rel="canonical" href="https://jdishongh3.github.io/mcp-lattice/" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareSourceCode",
+        "name": "mcp-lattice",
+        "description": "Zero-dependency runtime Dual-Lattice Information-Flow Control (IFC), cryptographic MCP manifest attestation, multi-encoding exfiltration firewall, and SHA-256 hash-chained forensic proxy for Model Context Protocol (MCP) agents.",
+        "codeRepository": "https://github.com/jdishongh3/mcp-lattice",
+        "url": "https://jdishongh3.github.io/mcp-lattice/",
+        "programmingLanguage": "Python",
+        "license": "https://opensource.org/licenses/MIT",
+        "author": {
+          "@type": "Person",
+          "name": "Jacob William Dishongh",
+          "sameAs": [
+            "https://github.com/jdishongh3",
+            "https://jdishongh3.github.io/trajectory-gap/"
+          ]
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #070b12; --panel: #0f1623; --panel-alt: #151f31; --border: #223047;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e;
+      --warn: #f59e0b; --rug: #ec4899;
+      --mono: "JetBrains Mono", Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: radial-gradient(circle at top left, #12213a 0%, var(--bg) 52%); color: var(--text); font-family: var(--sans); line-height: 1.65; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 3.25rem 1.5rem 4.5rem; }
+    .eyebrow { display: inline-block; font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ok); background: rgba(34,197,94,0.12); border: 1px solid rgba(34,197,94,0.35); padding: 0.3rem 0.75rem; border-radius: 999px; margin-bottom: 1rem; }
+    h1 { font-size: clamp(2.1rem, 4.2vw, 3.1rem); margin: 0 0 0.75rem; letter-spacing: -0.02em; }
+    .sub { font-size: 1.12rem; color: var(--muted); max-width: 820px; margin-bottom: 1.6rem; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 0.85rem; margin-bottom: 2.2rem; }
+    .btn { display: inline-block; font-family: var(--mono); font-size: 0.86rem; padding: 0.65rem 1.15rem; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-alt); color: var(--text); }
+    .btn-primary { background: rgba(56,189,248,0.18); border-color: rgba(56,189,248,0.55); color: var(--accent); font-weight: 600; }
+    .btn-demo { background: rgba(236,72,153,0.16); border-color: rgba(236,72,153,0.55); color: #f9a8d4; font-weight: 600; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 0.9rem; margin-bottom: 2.5rem; }
+    .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem; }
+    .stat .k { font-family: var(--mono); font-size: 0.74rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.06em; }
+    .stat .v { font-family: var(--mono); font-size: 1.5rem; font-weight: 700; margin-top: 0.25rem; color: var(--accent); }
+    h2 { font-size: 1.4rem; margin: 2.5rem 0 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.45rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.1rem; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 1.35rem; }
+    .card h3 { margin: 0 0 0.45rem; font-family: var(--mono); font-size: 1rem; color: var(--accent); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+    pre { background: #05080f; border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem 1.25rem; overflow-x: auto; font-family: var(--mono); font-size: 0.84rem; color: #cbd5e1; }
+    footer { margin-top: 3.5rem; padding-top: 1.35rem; border-top: 1px solid var(--border); font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; font-family: var(--mono); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <span class="eyebrow">Zero-Dependency MCP Wire Proxy • Pure Python Stdlib</span>
+    <h1><code>mcp-lattice</code></h1>
+    <p class="sub">
+      Transparent JSON-RPC 2.0 <code>stdio</code> security proxy enforcing formal
+      <strong>Dual-Lattice Information-Flow Control</strong> (Bell-LaPadula Confidentiality &times; Biba Integrity),
+      <strong>cryptographic MCP manifest attestation</strong>, <strong>7-channel secret exfiltration detection</strong>,
+      and <strong>SHA-256 hash-chained trajectory forensics</strong> at wire speed.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-demo" href="./demo-report.html">Launch Live Interactive Forensic Report &rarr;</a>
+      <a class="btn btn-primary" href="https://github.com/jdishongh3/mcp-lattice">GitHub: jdishongh3/mcp-lattice</a>
+      <a class="btn" href="https://jdishongh3.github.io/trajectory-gap/">Companion: trajectory-gap</a>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">p50 Frame Overhead</div><div class="v">~38.5 &micro;s</div></div>
+      <div class="stat"><div class="k">Sustained Throughput</div><div class="v">25.6k / sec</div></div>
+      <div class="stat"><div class="k">Runtime Dependencies</div><div class="v" style="color:var(--ok)">0 (Stdlib)</div></div>
+      <div class="stat"><div class="k">Exfil Channels Blocked</div><div class="v" style="color:var(--warn)">7 Encodings</div></div>
+    </div>
+    <h2>Core Architectural Guarantees</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Dual-Lattice IFC (C &times; I)</h3>
+        <p>Monotonically tracks session Confidentiality (<code>PUBLIC &rarr; SECRET</code>) and Integrity (<code>TRUSTED &rarr; UNTRUSTED</code>) across multi-turn MCP tool graphs, shutting down the Lethal Trifecta mathematically.</p>
+      </article>
+      <article class="card">
+        <h3>7-Channel Canary Exfiltration Firewall</h3>
+        <p>Extracts structured credentials and high-entropy secrets from sensitive tool responses and blocks outbound leaks across plaintext, Base64, URL-encoding, Hex, reversed strings, chunking, and Unicode Tags.</p>
+      </article>
+      <article class="card">
+        <h3>Cryptographic MCP Rug-Pull Quarantine</h3>
+        <p>Pins canonical SHA-256 digests of every tool into <code>mcp-lattice.lock.json</code>, scans nested <code>inputSchema</code> fields for docstring shadowing and SSRF, and strips poisoned tools before the LLM sees them.</p>
+      </article>
+      <article class="card">
+        <h3>Temporal Automaton &amp; HMAC HITL</h3>
+        <p>Enforces ordered tool invariants (e.g., <code>review_diff</code> before <code>deploy_release</code>) and requires parameter-bound HMAC-SHA256 approval tokens for irreversible commits.</p>
+      </article>
+      <article class="card">
+        <h3>Tamper-Evident Flight Recorder</h3>
+        <p>Appends every frame, lattice transition, and block to a SHA-256 hash chain (<code>prev_hash &rarr; entry_hash</code>) with offline integrity verification and single-byte tamper detection.</p>
+      </article>
+      <article class="card">
+        <h3>Counterfactual Policy Replay</h3>
+        <p>Replays historical recorded trajectories against new candidate policies (<code>mcp-lattice replay</code>) to quantify policy regressions or newly blocked attacks before production rollout.</p>
+      </article>
+    </div>
+    <h2>Drop-In Live MCP Wrapping</h2>
+    <pre><code>git clone https://github.com/jdishongh3/mcp-lattice.git
+cd mcp-lattice &amp;&amp; python3 -m venv .venv &amp;&amp; ./.venv/bin/pip install --no-deps -e .
+
+# Run live 12-RPC Lethal Trifecta + Mid-Session Rug-Pull demo
+./.venv/bin/mcp-lattice demo --ledger demo.ledger.jsonl --report demo-report.html
+
+# Wrap any live stdio MCP server under Dual-Lattice IFC enforcement
+./.venv/bin/mcp-lattice wrap \
+  --policy policies/strict_enterprise.json \
+  --lockfile ./mcp-lattice.lock.json \
+  --ledger ./session.ledger.jsonl \
+  -- npx -y @modelcontextprotocol/server-filesystem /workspace</code></pre>
+    <footer>
+      <span>&copy; 2026 Jacob William Dishongh (<a href="https://github.com/jdishongh3">@jdishongh3</a>) • MIT License</span>
+      <span><a href="https://jdishongh3.github.io/trajectory-gap/">The Trajectory Gap (ISBN 979-8-1541-3749-9)</a></span>
+    </footer>
+  </main>
+</body>
+</html>
