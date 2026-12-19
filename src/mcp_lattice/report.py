@@ -59,9 +59,9 @@ def _build_lattice_svg(entries: list[dict[str, Any]]) -> str:
     if not points:
         points = [(1, 0, 3, "start", "Init")]
 
-    width = 920
-    height = 260
-    pad_l, pad_r, pad_t, pad_b = 110, 40, 34, 54
+    width = 980
+    height = 265
+    pad_l, pad_r, pad_t, pad_b = 168, 36, 36, 56
     plot_w = width - pad_l - pad_r
     plot_h = height - pad_t - pad_b
 

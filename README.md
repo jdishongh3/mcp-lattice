@@ -54,18 +54,18 @@ Before forwarding any outbound `tools/call` requiring sink ceiling $c_{\max}$ an
 ## Wire Architecture
 
 ```text
-┌────────────────────┐     JSON-RPC 2.0 (stdio)     ┌────────────────────────────────────────┐     stdio pipes     ┌────────────────────┐
-│  MCP Host / Agent  │ ───────────────────────────► │              mcp-lattice               │ ──────────────────► │   Any MCP Server   │
-│ (Claude/Cursor/CLI)│ ◄─────────────────────────── │  1. Dual-Lattice IFC (C x I)           │ ◄────────────────── │ (npx / python / go)│
-└────────────────────┘   • Blocked calls -> -32001  │  2. Multi-Encoding Canary Firewall     │   • tools/list      └────────────────────┘
-                         • Poisoned tools stripped  │  3. SHA-256 Manifest Lockfile & Audit  │     attested
-                                                    │  4. Temporal Automaton + HMAC HITL     │   • results update
-                                                    │  5. SHA-256 Hash-Chained JSONL Ledger  │     (C, I) + canaries
-                                                    └───────────────────┬────────────────────┘
-                                                                        ▼
-                                                    ┌────────────────────────────────────────┐
-                                                    │  verify-ledger │ replay │ report.html  │
-                                                    └────────────────────────────────────────┘
+┌───────────────────┐  JSON-RPC 2.0  ┌───────────────────────────────────┐   stdio   ┌──────────────────┐
+│ MCP Host / Agent  │ ─────────────► │            mcp-lattice            │ ────────► │  Any MCP Server  │
+│(Claude/Cursor/CLI)│ ◄───────────── │ 1. Dual-Lattice IFC (C x I)       │ ◄──────── │(npx / py / go)   │
+└───────────────────┘ • Block:-32001 │ 2. 7-Channel Canary Exfil Filter  │ • tools/  └──────────────────┘
+                      • Strip rogue  │ 3. SHA-256 Manifest Lockfile      │   list
+                        tools        │ 4. Temporal Rules + HMAC HITL     │ • results
+                                     │ 5. SHA-256 Hash-Chained Ledger    │   -> (C,I)
+                                     └─────────────────┬─────────────────┘
+                                                       ▼
+                                     ┌───────────────────────────────────┐
+                                     │ verify-ledger │ replay │ report   │
+                                     └───────────────────────────────────┘
 ```
 
 ---
