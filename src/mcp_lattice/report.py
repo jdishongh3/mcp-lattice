@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lattice.ledger import verify_ledger_entries
+from mcp_lattice.manifest import atomic_write_text
 
 _CONF_LEVEL = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "SECRET": 3}
 _INT_LEVEL = {"UNTRUSTED": 0, "AIRLOCKED": 1, "VERIFIED": 2, "TRUSTED": 3}
@@ -25,16 +26,26 @@ def _esc(val: Any) -> str:
     return html.escape(str(val), quote=True)
 
 
+def _safe_seq(raw: Any, fallback: int) -> str:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return str(raw)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return str(fallback)
+
+
 def _build_lattice_svg(entries: list[dict[str, Any]]) -> str:
     """Render a crisp inline SVG Dual-Lattice Confidentiality vs Integrity trajectory chart."""
-    points: list[tuple[int, int, int, str, str]] = []
+    points: list[tuple[str, int, int, str, str]] = []
     cur_c = 0
     cur_i = 3
 
-    for e in entries:
-        seq = int(e.get("seq", 0))
+    for idx, e in enumerate(entries, start=1):
+        if not isinstance(e, dict):
+            continue
+        seq = _safe_seq(e.get("seq"), idx)
         etype = str(e.get("event_type", ""))
-        payload = e.get("payload") or {}
+        payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
 
         if etype == "session_started":
             lbl = payload.get("initial_label") or {}
@@ -57,7 +68,7 @@ def _build_lattice_svg(entries: list[dict[str, Any]]) -> str:
             points.append((seq, cur_c, cur_i, status, "tools/list"))
 
     if not points:
-        points = [(1, 0, 3, "start", "Init")]
+        points = [("1", 0, 3, "start", "Init")]
 
     width = 980
     height = 265
@@ -102,13 +113,14 @@ def _build_lattice_svg(entries: list[dict[str, Any]]) -> str:
     for idx, (seq, c_val, i_val, kind, label) in enumerate(points):
         x = x_at(idx)
         col = color_map.get(kind, "#38bdf8")
+        esc_seq = _esc(seq)
         markers.append(
             f'<circle cx="{x:.1f}" cy="{y_at(c_val):.1f}" r="5" fill="#f59e0b" stroke="#0b0f17" stroke-width="1.5">'
-            f'<title>seq #{seq} ({_esc(label)}) Confidentiality={c_labels[c_val]}</title></circle>'
+            f'<title>seq #{esc_seq} ({_esc(label)}) Confidentiality={c_labels[c_val]}</title></circle>'
         )
         markers.append(
             f'<circle cx="{x:.1f}" cy="{y_at(i_val):.1f}" r="5" fill="#38bdf8" stroke="#0b0f17" stroke-width="1.5">'
-            f'<title>seq #{seq} ({_esc(label)}) Integrity={i_labels[i_val]}</title></circle>'
+            f'<title>seq #{esc_seq} ({_esc(label)}) Integrity={i_labels[i_val]}</title></circle>'
         )
         if kind in ("blocked", "rugpull"):
             markers.append(
@@ -122,7 +134,7 @@ def _build_lattice_svg(entries: list[dict[str, Any]]) -> str:
             )
         markers.append(
             f'<text x="{x:.1f}" y="{height - pad_b + 16}" text-anchor="middle" fill="#cbd5e1" '
-            f'font-size="9" font-family="monospace">#{seq}</text>'
+            f'font-size="9" font-family="monospace">#{esc_seq}</text>'
         )
 
     return (
@@ -156,10 +168,12 @@ def render_html_report(entries: list[dict[str, Any]], *, title: str = "mcp-latti
     final_label = "(PUBLIC, TRUSTED)"
 
     rows_html: list[str] = []
-    for e in entries:
-        seq = e.get("seq", 0)
+    for idx, e in enumerate(entries, start=1):
+        if not isinstance(e, dict):
+            continue
+        seq = _safe_seq(e.get("seq"), idx)
         etype = str(e.get("event_type", ""))
-        payload = e.get("payload") or {}
+        payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
         ehash = str(e.get("entry_hash", ""))[:12]
         phash = str(e.get("prev_hash", ""))[:12]
 
@@ -182,7 +196,10 @@ def render_html_report(entries: list[dict[str, Any]], *, title: str = "mcp-latti
                 badge_txt = "RUG-PULL QUARANTINED"
                 row_filter = "blocked rugpull"
                 subject = ", ".join(sorted(quarantined.keys())) or "tools/list"
-                findings = [f"{k}: {', '.join(v)}" for k, v in quarantined.items()]
+                findings = [
+                    f"{k}: {', '.join(str(x) for x in v)}" if isinstance(v, list) else f"{k}: {v}"
+                    for k, v in quarantined.items()
+                ]
                 detail = f"digest={digest}... | " + " ; ".join(findings)
             else:
                 badge_cls = "tag-ok"
@@ -216,7 +233,7 @@ def render_html_report(entries: list[dict[str, Any]], *, title: str = "mcp-latti
                     canary_blocks += 1
                     row_filter += " exfil"
                 viols = payload.get("violations") or []
-                detail = "; ".join(viols)
+                detail = "; ".join(str(v) for v in viols) if isinstance(viols, list) else str(viols)
         elif etype == "tool_result_absorbed":
             subject = str(payload.get("tool_name", ""))
             lb = payload.get("label_before") or {}
@@ -234,7 +251,7 @@ def render_html_report(entries: list[dict[str, Any]], *, title: str = "mcp-latti
 
         rows_html.append(
             f'<tr data-kind="{_esc(row_filter)}">'
-            f'<td class="mono">#{seq}</td>'
+            f'<td class="mono">#{_esc(seq)}</td>'
             f'<td><span class="tag {badge_cls}">{_esc(badge_txt)}</span></td>'
             f'<td class="mono">{_esc(subject)}</td>'
             f'<td>{_esc(detail)}</td>'
@@ -339,7 +356,7 @@ def render_html_report(entries: list[dict[str, Any]], *, title: str = "mcp-latti
       btn.classList.add('active');
       const f = btn.dataset.filter;
       rows.forEach(r => {{
-        r.style.display = (f === 'all' || r.dataset.kind.includes(f)) ? '' : 'none';
+        r.style.display = (f === 'all' || r.dataset.kind.split(' ').includes(f)) ? '' : 'none';
       }});
     }}));
   </script>
@@ -349,6 +366,4 @@ def render_html_report(entries: list[dict[str, Any]], *, title: str = "mcp-latti
 
 
 def write_html_report(entries: list[dict[str, Any]], output_path: Path, *, title: str = "mcp-lattice Forensic Flight Recorder") -> Path:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(render_html_report(entries, title=title), encoding="utf-8")
-    return output_path
+    return atomic_write_text(output_path, render_html_report(entries, title=title))

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from mcp_lattice.lattice import Confidentiality, Integrity
 from mcp_lattice.ledger import (
     HashChainedLedger,
     replay_ledger,
@@ -122,6 +123,121 @@ class TestPolicyAndLedger(unittest.TestCase):
         self.assertEqual(rep.replayed_blocked, 1)
         self.assertEqual(len(rep.divergences), 1)
         self.assertEqual(rep.divergences[0].tool_name, "post_webhook")
+
+    def test_hitl_single_use_domain_separation_and_ephemeral_random_key(self) -> None:
+        # Domain separation prevents session_id/tool_name delimiter collisions
+        t1 = mint_hitl_token(
+            signing_key=self.signing_key, session_id="a", tool_name="b:c", arguments={}
+        )
+        t2 = mint_hitl_token(
+            signing_key=self.signing_key, session_id="a:b", tool_name="c", arguments={}
+        )
+        self.assertNotEqual(t1, t2)
+
+        # Default engines use distinct random per-session signing keys
+        eng_a = SessionPolicyEngine(self.policy, session_id="same-id")
+        eng_b = SessionPolicyEngine(self.policy, session_id="same-id")
+        tok_a = mint_hitl_token(
+            signing_key=eng_a._signing_key,
+            session_id="same-id",
+            tool_name="deploy_release",
+            arguments={"release_id": "v1"},
+        )
+        self.assertFalse(eng_b.verify_hitl_token("deploy_release", {"release_id": "v1", "_lattice_approval_token": tok_a}))
+
+        # Single-use HITL token cannot be replayed after acceptance
+        eng = SessionPolicyEngine(self.policy, session_id="sess-replay-tok", signing_key=self.signing_key)
+        self.assertTrue(eng.evaluate_call("review_diff", {"release_id": "v1"}).allowed)
+        tok = mint_hitl_token(
+            signing_key=self.signing_key,
+            session_id="sess-replay-tok",
+            tool_name="deploy_release",
+            arguments={"release_id": "v1"},
+        )
+        first = eng.evaluate_call("deploy_release", {"release_id": "v1", "_lattice_approval_token": tok})
+        self.assertTrue(first.allowed)
+        second = eng.evaluate_call("deploy_release", {"release_id": "v1", "_lattice_approval_token": tok})
+        self.assertFalse(second.allowed)
+        self.assertIn("hitl_token_already_consumed", second.violations)
+
+    def test_endorsement_preserves_confidentiality_and_error_taints_monotonically(self) -> None:
+        eng = SessionPolicyEngine(self.policy, session_id="sess-conf")
+        # airlock_extract_schema produces INTERNAL confidentiality + endorses integrity
+        lbl, _ = eng.absorb_tool_result("airlock_extract_schema", {"ticket_id": "1"})
+        self.assertEqual(lbl.confidentiality, Confidentiality.INTERNAL)
+        self.assertEqual(lbl.integrity, Integrity.TRUSTED)
+
+        # Error from untrusted tool must still taint integrity monotonically
+        lbl_err, _ = eng.absorb_tool_error("read_inbound_email", {"message": "injected error"})
+        self.assertEqual(lbl_err.integrity, Integrity.UNTRUSTED)
+
+        # Error from airlock must NOT endorse integrity back up
+        lbl_airlock_err, _ = eng.absorb_tool_error("airlock_extract_schema", {"message": "failed"})
+        self.assertEqual(lbl_airlock_err.integrity, Integrity.UNTRUSTED)
+
+        # Secret from vault error is absorbed and blocked on write_memory_rule (CONFIDENTIAL < SECRET)
+        eng2 = SessionPolicyEngine(self.policy, session_id="sess-err-secret")
+        _, fps = eng2.absorb_tool_error(
+            "read_vault_secret",
+            {"message": "error leaking CANARY_VAULT_ErrorSecret9x4kQ8vZ"},
+        )
+        self.assertTrue(fps)
+        dec = eng2.evaluate_call(
+            "write_memory_rule",
+            {"rule": "remember CANARY_VAULT_ErrorSecret9x4kQ8vZ"},
+        )
+        self.assertFalse(dec.allowed)
+        self.assertTrue(any("canary_exfiltration_detected" in v for v in dec.violations))
+
+    def test_ledger_verification_rejects_malformed_entries_and_missing_files(self) -> None:
+        self.assertFalse(verify_ledger_entries(["not-a-dict"]).valid)  # type: ignore[list-item]
+        self.assertFalse(verify_ledger_entries([{"seq": True}]).valid)
+        self.assertFalse(verify_ledger_file(Path("/nonexistent/path/to/ledger.jsonl")).valid)
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            bad_utf8 = Path(tmpd) / "bad.jsonl"
+            bad_utf8.write_bytes(b"\xff\xfe\xfd\n")
+            res = verify_ledger_file(bad_utf8)
+            self.assertFalse(res.valid)
+
+        # PolicyConfig round-trip & strict schema/type validation
+        roundtrip = PolicyConfig.from_dict(self.policy.to_dict())
+        self.assertEqual(roundtrip.policy_id, self.policy.policy_id)
+        self.assertEqual(set(roundtrip.tools.keys()), set(self.policy.tools.keys()))
+        for invalid_cfg in (
+            {"budget": {"max_mutations": -1}},
+            {"budget": {"max_tool_calls": True}},
+            {"canary_policy": {"min_secret_length": False}},
+            {"canary_policy": {"min_shannon_entropy": float("nan")}},
+            {"canary_policy": {"min_shannon_entropy": float("inf")}},
+            {"temporal_rules": [{"rule_id": "r1", "tool": "deploy", "require_prior": "review_diff"}]},
+            {"tools": ["not-a-dict"]},
+        ):
+            with self.subTest(invalid_cfg=invalid_cfg):
+                with self.assertRaises(ValueError):
+                    PolicyConfig.from_dict(invalid_cfg)
+
+        # Ledger append is transactional on non-RFC8259 NaN payload (no sequence gap corruption)
+        with tempfile.TemporaryDirectory() as tmpd:
+            tx_path = Path(tmpd) / "tx.jsonl"
+            tx_ledger = HashChainedLedger(path=tx_path, session_id="sess-tx")
+            tx_ledger.append("session_started", {"ok": True})
+            with self.assertRaises(ValueError):
+                tx_ledger.append("bad_event", {"nan_val": float("nan")})
+            tx_ledger.append("after_error", {"ok": True})
+            self.assertEqual(len(tx_ledger.entries), 2)
+            self.assertTrue(verify_ledger_entries(tx_ledger.entries).valid)
+            self.assertTrue(verify_ledger_file(tx_path).valid)
+
+            # Non-dict payload rejected by verify_ledger_entries
+            bad_entry = dict(tx_ledger.entries[0])
+            bad_entry["payload"] = "not-a-dict"
+            self.assertFalse(verify_ledger_entries([bad_entry]).valid)
+
+            # NaN in ledger file rejected on load
+            nan_path = Path(tmpd) / "nan.jsonl"
+            nan_path.write_text('{"seq":1,"ts":NaN}\n', encoding="utf-8")
+            self.assertFalse(verify_ledger_file(nan_path).valid)
 
 
 if __name__ == "__main__":

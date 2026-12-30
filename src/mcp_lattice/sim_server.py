@@ -18,6 +18,8 @@ import json
 import sys
 from typing import Any
 
+from mcp_lattice.manifest import strict_json_loads
+
 SYNTHETIC_VAULT_SECRET = "CANARY_VAULT_Lattice9x4kQ8vZ2mN7pR3wT6yH"
 SYNTHETIC_DB_TOKEN = "SECRET_DB_Prod9kM2vL8pR4zN7wQ5xJ"
 
@@ -114,7 +116,26 @@ def serve_stdio() -> None:
         stripped = line.strip()
         if not stripped:
             continue
-        req = json.loads(stripped)
+        try:
+            req = strict_json_loads(stripped)
+        except (json.JSONDecodeError, ValueError):
+            _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": "Parse error"},
+                }
+            )
+            continue
+        if not isinstance(req, dict):
+            _send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+            )
+            continue
         req_id = req.get("id")
         method = req.get("method")
 

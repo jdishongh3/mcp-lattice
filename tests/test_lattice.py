@@ -51,6 +51,14 @@ class TestDualLatticeAxioms(unittest.TestCase):
         self.assertEqual(endorsed.confidentiality, Confidentiality.SECRET)
         self.assertIn("endorsed:pydantic_airlock", endorsed.compartments)
 
+    def test_parse_rejects_booleans_and_unsupported_types(self) -> None:
+        for bad in (True, False, None, [], {}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    Confidentiality.parse(bad)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    Integrity.parse(bad)  # type: ignore[arg-type]
+
 
 if __name__ == "__main__":
     unittest.main()

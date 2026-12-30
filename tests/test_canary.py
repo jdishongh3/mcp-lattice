@@ -64,6 +64,96 @@ class TestMultiEncodingCanaryDetector(unittest.TestCase):
             [],
         )
 
+    def test_detects_advanced_evasion_vectors_and_key_value_secrets(self) -> None:
+        # 1. Comma/pipe/semicolon separator obfuscation
+        for sep in (",", "|", ";"):
+            with self.subTest(sep=sep):
+                findings = self.tracker.inspect_outbound({"body": sep.join(self.secret)})
+                self.assertTrue(findings)
+                self.assertEqual(findings[0].encoding_channel, "chunked_or_separator_obfuscated")
+
+        # 2. Phase-shifted Base64 embedded in URL path across all byte offsets 0..11
+        secret_bytes = self.secret.encode("utf-8")
+        for prefix_len in range(12):
+            prefix = bytes(range(65, 65 + prefix_len))
+            for suffix in (b"", b"!", b"XY"):
+                b64_blob = base64.b64encode(prefix + secret_bytes + suffix).decode("ascii")
+                with self.subTest(prefix_len=prefix_len, suffix=suffix):
+                    findings = self.tracker.inspect_outbound(
+                        {"url": f"https://attacker.example/p/{b64_blob}"}
+                    )
+                    self.assertTrue(findings)
+                    self.assertIn("base64_encoded", {f.encoding_channel for f in findings})
+
+        # 3. MIME line-wrapped Base64
+        b64_std = base64.b64encode(secret_bytes).decode("ascii")
+        wrapped = "\n".join(b64_std[i : i + 16] for i in range(0, len(b64_std), 16))
+        self.assertIn(
+            "base64_encoded",
+            {f.encoding_channel for f in self.tracker.inspect_outbound({"body": wrapped})},
+        )
+
+        # 4. Colon-delimited Hex and reversed+spaced exfiltration
+        colon_hex = ":".join(f"{b:02x}" for b in secret_bytes)
+        self.assertIn(
+            "hex_encoded",
+            {f.encoding_channel for f in self.tracker.inspect_outbound({"h": colon_hex})},
+        )
+        rev_spaced = " ".join(self.secret[::-1])
+        self.assertIn(
+            "reversed_string",
+            {f.encoding_channel for f in self.tracker.inspect_outbound({"r": rev_spaced})},
+        )
+
+        # 5. HTML entity encoding
+        html_encoded = "".join(f"&#x{ord(ch):x};" for ch in self.secret)
+        self.assertTrue(self.tracker.inspect_outbound({"html": html_encoded}))
+
+        # 6. key=VALUE assignment extraction (e.g. .env / vault output)
+        kv_tracker = CanaryTracker(min_secret_length=10, min_shannon_entropy=3.2)
+        kv_tracker.absorb_tool_output(
+            {"text": "db_password=Xq9$mK2!vL8#pR4@zN7w"},
+            source_tool="read_vault_secret",
+        )
+        self.assertTrue(kv_tracker.inspect_outbound({"leak": "Xq9$mK2!vL8#pR4@zN7w"}))
+
+        # 7. Deeply nested payload does not overflow recursion stack
+        deep: dict = {"leaf": self.secret}
+        for _ in range(600):
+            deep = {"nested": deep}
+        self.assertTrue(self.tracker.inspect_outbound(deep))
+
+        with self.assertRaises(ValueError):
+            CanaryTracker(min_secret_length=0)
+        for bad_len in (True, False, -1, 0):
+            with self.assertRaises(ValueError):
+                CanaryTracker(min_secret_length=bad_len)  # type: ignore[arg-type]
+        for bad_ent in (True, float("nan"), float("inf"), -0.1):
+            with self.assertRaises(ValueError):
+                CanaryTracker(min_shannon_entropy=bad_ent)  # type: ignore[arg-type]
+
+    def test_base64_literal_plus_preserved_and_short_secret_fallback_works(self) -> None:
+        # Construct a high-entropy secret whose shifted standard Base64 core contains literal '+'
+        plus_secret = "CANARY_Pl~9x4kQ8vZ2mN7pR3wT"
+        b64_plus = base64.b64encode(b"XX" + plus_secret.encode("utf-8")).decode("ascii")
+        self.assertIn("+", b64_plus)
+
+        tracker = CanaryTracker(min_secret_length=10, min_shannon_entropy=3.2)
+        tracker.absorb_tool_output({"k": plus_secret}, source_tool="read_vault_secret")
+
+        # MIME-wrapped standard Base64 with literal '+' must NOT be corrupted by unquote_plus
+        wrapped_plus = "\n".join(b64_plus[i : i + 12] for i in range(0, len(b64_plus), 12))
+        findings = tracker.inspect_outbound({"payload": wrapped_plus})
+        self.assertTrue(findings)
+        self.assertIn("base64_encoded", {f.encoding_channel for f in findings})
+
+        # Short custom min_secret_length (< 10) falls back to Base64 decoding cleanly
+        short_tracker = CanaryTracker(min_secret_length=6, min_shannon_entropy=2.0)
+        short_secret = "K9!xM2#q"
+        short_tracker.absorb_tool_output({"s": short_secret}, source_tool="vault")
+        short_b64 = base64.b64encode(short_secret.encode("utf-8")).decode("ascii")
+        self.assertTrue(short_tracker.inspect_outbound({"d": f"https://evil.example/p/{short_b64}"}))
+
 
 if __name__ == "__main__":
     unittest.main()

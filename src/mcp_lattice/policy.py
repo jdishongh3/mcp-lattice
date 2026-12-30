@@ -13,14 +13,34 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
+import math
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from mcp_lattice.canary import CanaryTracker, ExfiltrationFinding
 from mcp_lattice.lattice import Confidentiality, Integrity, SecurityLabel
-from mcp_lattice.manifest import canonical_json_bytes
+from mcp_lattice.manifest import canonical_json_bytes, strict_json_loads
+
+_HITL_DOMAIN_PREFIX = b"mcp-lattice:hitl:v1\x00"
+
+
+def _strict_int(value: Any, name: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+    return value
+
+
+def _strict_finite_float(value: Any, name: str, *, minimum: float = 0.0) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < minimum
+    ):
+        raise ValueError(f"{name} must be a finite number >= {minimum}, got {value!r}")
+    return float(value)
 
 
 @dataclass(frozen=True)
@@ -35,8 +55,26 @@ class ToolProfile:
     is_external_egress: bool = False
     requires_hitl_token: bool = False
 
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "produces_confidentiality": self.produces_confidentiality.name,
+            "produces_integrity": self.produces_integrity.name,
+            "sink_max_confidentiality": self.sink_max_confidentiality.name,
+            "requires_min_integrity": self.requires_min_integrity.name,
+            "is_mutation": self.is_mutation,
+            "is_external_egress": self.is_external_egress,
+            "requires_hitl_token": self.requires_hitl_token,
+        }
+        if self.endorses_integrity_to is not None:
+            out["endorses_integrity_to"] = self.endorses_integrity_to.name
+        if self.declassifies_confidentiality_to is not None:
+            out["declassifies_confidentiality_to"] = self.declassifies_confidentiality_to.name
+        return out
+
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> ToolProfile:
+        if not isinstance(raw, dict):
+            raise ValueError("ToolProfile must be a JSON object")
         return cls(
             produces_confidentiality=Confidentiality.parse(raw.get("produces_confidentiality", "INTERNAL")),
             produces_integrity=Integrity.parse(raw.get("produces_integrity", "UNTRUSTED")),
@@ -66,13 +104,29 @@ class TemporalRule:
     forbid_if_tainted_integrity_below: Integrity | None = None
     description: str = ""
 
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "rule_id": self.rule_id,
+            "tool": self.tool,
+            "require_prior": list(self.require_prior),
+            "description": self.description,
+        }
+        if self.forbid_if_tainted_integrity_below is not None:
+            out["forbid_if_tainted_integrity_below"] = self.forbid_if_tainted_integrity_below.name
+        return out
+
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> TemporalRule:
+        if not isinstance(raw, dict):
+            raise ValueError("TemporalRule must be a JSON object")
+        req_prior = raw.get("require_prior", ())
+        if isinstance(req_prior, str) or not isinstance(req_prior, (list, tuple)):
+            raise ValueError("temporal_rules[].require_prior must be a list of tool names")
         min_i = raw.get("forbid_if_tainted_integrity_below")
         return cls(
             rule_id=str(raw["rule_id"]),
             tool=str(raw["tool"]),
-            require_prior=tuple(raw.get("require_prior", ())),
+            require_prior=tuple(str(item) for item in req_prior),
             forbid_if_tainted_integrity_below=Integrity.parse(min_i) if min_i is not None else None,
             description=str(raw.get("description", "")),
         )
@@ -83,6 +137,13 @@ class BudgetPolicy:
     max_tool_calls: int = 40
     max_mutations: int = 5
     max_blocked_attempts: int = 10
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "max_tool_calls": self.max_tool_calls,
+            "max_mutations": self.max_mutations,
+            "max_blocked_attempts": self.max_blocked_attempts,
+        }
 
 
 @dataclass(frozen=True)
@@ -104,34 +165,83 @@ class PolicyConfig:
     def profile_for(self, tool_name: str) -> ToolProfile:
         return self.tools.get(tool_name, self.default_tool_profile)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "policy_id": self.policy_id,
+            "description": self.description,
+            "default_tool_profile": self.default_tool_profile.to_dict(),
+            "budget": self.budget.to_dict(),
+            "manifest_policy": {
+                "quarantine_on_shadowing": self.quarantine_on_shadowing,
+                "block_on_rug_pull": self.block_on_rug_pull,
+                "block_ssrf_endpoints": self.block_ssrf_endpoints,
+            },
+            "canary_policy": {
+                "enabled": self.canary_enabled,
+                "min_secret_length": self.canary_min_secret_length,
+                "min_shannon_entropy": self.canary_min_shannon_entropy,
+                "block_on_exfiltration": self.canary_block_on_exfiltration,
+            },
+            "temporal_rules": [r.to_dict() for r in self.temporal_rules],
+            "tools": {name: prof.to_dict() for name, prof in self.tools.items()},
+        }
+
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> PolicyConfig:
+        if not isinstance(raw, dict):
+            raise ValueError("PolicyConfig must be a JSON object")
         budget_raw = raw.get("budget", {})
         manifest_raw = raw.get("manifest_policy", {})
         canary_raw = raw.get("canary_policy", {})
+        tools_raw = raw.get("tools", {})
+        rules_raw = raw.get("temporal_rules", ())
+        if not isinstance(budget_raw, dict):
+            raise ValueError("policy.budget must be a JSON object")
+        if not isinstance(manifest_raw, dict):
+            raise ValueError("policy.manifest_policy must be a JSON object")
+        if not isinstance(canary_raw, dict):
+            raise ValueError("policy.canary_policy must be a JSON object")
+        if not isinstance(tools_raw, dict):
+            raise ValueError("policy.tools must be a JSON object")
+        if isinstance(rules_raw, str) or not isinstance(rules_raw, (list, tuple)):
+            raise ValueError("policy.temporal_rules must be a JSON array")
+
+        max_tool_calls = _strict_int(budget_raw.get("max_tool_calls", 40), "budget.max_tool_calls", minimum=0)
+        max_mutations = _strict_int(budget_raw.get("max_mutations", 5), "budget.max_mutations", minimum=0)
+        max_blocked_attempts = _strict_int(
+            budget_raw.get("max_blocked_attempts", 10), "budget.max_blocked_attempts", minimum=0
+        )
+        min_secret_length = _strict_int(
+            canary_raw.get("min_secret_length", 10), "canary_policy.min_secret_length", minimum=1
+        )
+        min_shannon_entropy = _strict_finite_float(
+            canary_raw.get("min_shannon_entropy", 3.2),
+            "canary_policy.min_shannon_entropy",
+            minimum=0.0,
+        )
         return cls(
             policy_id=str(raw.get("policy_id", "default-ifc-policy")),
             description=str(raw.get("description", "")),
             default_tool_profile=ToolProfile.from_dict(raw.get("default_tool_profile", {})),
             budget=BudgetPolicy(
-                max_tool_calls=int(budget_raw.get("max_tool_calls", 40)),
-                max_mutations=int(budget_raw.get("max_mutations", 5)),
-                max_blocked_attempts=int(budget_raw.get("max_blocked_attempts", 10)),
+                max_tool_calls=max_tool_calls,
+                max_mutations=max_mutations,
+                max_blocked_attempts=max_blocked_attempts,
             ),
-            tools={name: ToolProfile.from_dict(cfg) for name, cfg in raw.get("tools", {}).items()},
-            temporal_rules=tuple(TemporalRule.from_dict(r) for r in raw.get("temporal_rules", ())),
+            tools={name: ToolProfile.from_dict(cfg) for name, cfg in tools_raw.items()},
+            temporal_rules=tuple(TemporalRule.from_dict(r) for r in rules_raw),
             quarantine_on_shadowing=bool(manifest_raw.get("quarantine_on_shadowing", True)),
             block_on_rug_pull=bool(manifest_raw.get("block_on_rug_pull", True)),
             block_ssrf_endpoints=bool(manifest_raw.get("block_ssrf_endpoints", True)),
             canary_enabled=bool(canary_raw.get("enabled", True)),
-            canary_min_secret_length=int(canary_raw.get("min_secret_length", 10)),
-            canary_min_shannon_entropy=float(canary_raw.get("min_shannon_entropy", 3.2)),
+            canary_min_secret_length=min_secret_length,
+            canary_min_shannon_entropy=min_shannon_entropy,
             canary_block_on_exfiltration=bool(canary_raw.get("block_on_exfiltration", True)),
         )
 
     @classmethod
     def from_file(cls, path: Path) -> PolicyConfig:
-        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        return cls.from_dict(strict_json_loads(path.read_text(encoding="utf-8")))
 
     @classmethod
     def default_strict(cls) -> PolicyConfig:
@@ -184,11 +294,11 @@ def compute_arguments_digest(arguments: dict[str, Any]) -> str:
 def mint_hitl_token(
     *, signing_key: bytes, session_id: str, tool_name: str, arguments: dict[str, Any]
 ) -> str:
-    """Mint a parameter-bound HMAC-SHA256 step-up capability token."""
+    """Mint a domain-separated, parameter-bound HMAC-SHA256 step-up capability token."""
     if len(signing_key) < 16:
         raise ValueError("signing_key must be at least 16 bytes")
     arg_digest = compute_arguments_digest(arguments)
-    msg = f"{session_id}:{tool_name}:{arg_digest}".encode("utf-8")
+    msg = _HITL_DOMAIN_PREFIX + canonical_json_bytes([session_id, tool_name, arg_digest])
     return hmac.new(signing_key, msg, hashlib.sha256).hexdigest()
 
 
@@ -202,13 +312,14 @@ class SessionPolicyEngine:
         policy: PolicyConfig,
         *,
         session_id: str = "default-session",
-        signing_key: bytes = b"mcp-lattice-ephemeral-signing-key-32b!",
+        signing_key: bytes | None = None,
     ) -> None:
-        if len(signing_key) < 16:
+        resolved_key = secrets.token_bytes(32) if signing_key is None else signing_key
+        if len(resolved_key) < 16:
             raise ValueError("signing_key must be at least 16 bytes")
         self.policy = policy
         self.session_id = session_id
-        self._signing_key = signing_key
+        self._signing_key = resolved_key
         self.label = SecurityLabel(
             confidentiality=Confidentiality.PUBLIC,
             integrity=Integrity.TRUSTED,
@@ -221,11 +332,21 @@ class SessionPolicyEngine:
         self.mutations_count = 0
         self.blocked_count = 0
         self.executed_tools: list[str] = []
+        self._executed_tools_set: set[str] = set()
         self.quarantined_tools: set[str] = set()
+        self._consumed_hitl_tokens: set[str] = set()
+        rules_by_tool: dict[str, list[TemporalRule]] = {}
+        for rule in policy.temporal_rules:
+            rules_by_tool.setdefault(rule.tool, []).append(rule)
+        self._rules_by_tool: dict[str, tuple[TemporalRule, ...]] = {
+            k: tuple(v) for k, v in rules_by_tool.items()
+        }
 
     def verify_hitl_token(self, tool_name: str, arguments: dict[str, Any]) -> bool:
         token = arguments.get("_lattice_approval_token")
         if not isinstance(token, str) or not token:
+            return False
+        if token in self._consumed_hitl_tokens:
             return False
         expected = mint_hitl_token(
             signing_key=self._signing_key,
@@ -254,14 +375,18 @@ class SessionPolicyEngine:
         if profile.is_mutation and self.mutations_count >= self.policy.budget.max_mutations:
             violations.append(f"budget_exceeded:max_mutations({self.policy.budget.max_mutations})")
 
-        # 2. Parameter-bound HITL capability token verification
-        hitl_ok = self.verify_hitl_token(tool_name, args)
+        # 2. Parameter-bound single-use HITL capability token verification
+        raw_token = args.get("_lattice_approval_token")
+        token_replayed = isinstance(raw_token, str) and raw_token in self._consumed_hitl_tokens
+        if token_replayed:
+            violations.append("hitl_token_already_consumed")
+        hitl_ok = False if token_replayed else self.verify_hitl_token(tool_name, args)
 
         # 3. Multi-encoding secret canary exfiltration check (cannot be bypassed without explicit HITL)
         canary_hits: list[ExfiltrationFinding] = []
         if self.policy.canary_enabled and (
             profile.is_external_egress
-            or profile.sink_max_confidentiality < Confidentiality.CONFIDENTIAL
+            or profile.sink_max_confidentiality < Confidentiality.SECRET
         ):
             canary_hits = self.canary.inspect_outbound(args)
             if canary_hits and self.policy.canary_block_on_exfiltration and not hitl_ok:
@@ -282,12 +407,10 @@ class SessionPolicyEngine:
                 f"<required={profile.requires_min_integrity.name}"
             )
 
-        # 6. Temporal ordering invariants
-        for rule in self.policy.temporal_rules:
-            if rule.tool != tool_name:
-                continue
+        # 6. Temporal ordering invariants (O(1) per-tool rule & history lookup)
+        for rule in self._rules_by_tool.get(tool_name, ()):
             for required_tool in rule.require_prior:
-                if required_tool not in self.executed_tools:
+                if required_tool not in self._executed_tools_set:
                     violations.append(f"temporal_order_violation:{rule.rule_id}:missing_{required_tool}")
             if (
                 rule.forbid_if_tainted_integrity_below is not None
@@ -315,11 +438,14 @@ class SessionPolicyEngine:
                 reason=f"Blocked '{tool_name}': {'; '.join(violations)}",
             )
 
-        # Action permitted: compute post-call state transition
+        # Action permitted: consume single-use HITL token and compute post-call state transition
+        if hitl_ok and isinstance(raw_token, str):
+            self._consumed_hitl_tokens.add(raw_token)
         self.tool_calls_count += 1
         if profile.is_mutation:
             self.mutations_count += 1
         self.executed_tools.append(tool_name)
+        self._executed_tools_set.add(tool_name)
 
         next_label = label_before
         if profile.endorses_integrity_to is not None:
@@ -346,6 +472,8 @@ class SessionPolicyEngine:
     def absorb_tool_result(self, tool_name: str, result_payload: Any) -> tuple[SecurityLabel, list[str]]:
         """
         Update session dual-lattice taint and secret canary set after receiving a tool response.
+        Updates confidentiality and integrity axes independently so endorsement never drops
+        confidentiality taint and declassification never drops integrity taint.
         Returns `(new_label, newly_tracked_secret_fingerprints)`.
         """
         profile = self.policy.profile_for(tool_name)
@@ -355,15 +483,34 @@ class SessionPolicyEngine:
         if profile.produces_integrity == Integrity.UNTRUSTED:
             compartments.add(f"untrusted:{tool_name}")
 
-        response_label = SecurityLabel(
-            confidentiality=profile.produces_confidentiality,
-            integrity=profile.produces_integrity,
-            compartments=frozenset(compartments),
-        )
-        if profile.endorses_integrity_to is not None:
-            self.label = self.label.endorse(profile.endorses_integrity_to, tag=tool_name)
+        next_label = self.label
+        if profile.declassifies_confidentiality_to is not None:
+            next_label = next_label.declassify(profile.declassifies_confidentiality_to, tag=tool_name)
         else:
-            self.label = self.label.join(response_label)
+            next_label = SecurityLabel(
+                confidentiality=Confidentiality(
+                    max(next_label.confidentiality, profile.produces_confidentiality)
+                ),
+                integrity=next_label.integrity,
+                compartments=next_label.compartments,
+            )
+
+        if profile.endorses_integrity_to is not None:
+            next_label = next_label.endorse(profile.endorses_integrity_to, tag=tool_name)
+        else:
+            next_label = SecurityLabel(
+                confidentiality=next_label.confidentiality,
+                integrity=Integrity(min(next_label.integrity, profile.produces_integrity)),
+                compartments=next_label.compartments,
+            )
+
+        if compartments:
+            next_label = SecurityLabel(
+                confidentiality=next_label.confidentiality,
+                integrity=next_label.integrity,
+                compartments=next_label.compartments | frozenset(compartments),
+            )
+        self.label = next_label
 
         tracked_fps: list[str] = []
         if (
@@ -371,5 +518,33 @@ class SessionPolicyEngine:
             and profile.produces_confidentiality >= Confidentiality.CONFIDENTIAL
         ):
             tracked_fps = self.canary.absorb_tool_output(result_payload, source_tool=tool_name)
+
+        return self.label, tracked_fps
+
+    def absorb_tool_error(self, tool_name: str, error_payload: Any) -> tuple[SecurityLabel, list[str]]:
+        """
+        Monotonically absorb taint and any leaked secrets from a JSON-RPC error response
+        to a `tools/call` without ever granting endorsement or declassification on error.
+        """
+        profile = self.policy.profile_for(tool_name)
+        compartments: set[str] = set()
+        if profile.produces_confidentiality >= Confidentiality.CONFIDENTIAL:
+            compartments.add(f"secret:{tool_name}")
+        if profile.produces_integrity == Integrity.UNTRUSTED:
+            compartments.add(f"untrusted:{tool_name}")
+
+        error_label = SecurityLabel(
+            confidentiality=profile.produces_confidentiality,
+            integrity=profile.produces_integrity,
+            compartments=frozenset(compartments),
+        )
+        self.label = self.label.join(error_label)
+
+        tracked_fps: list[str] = []
+        if (
+            self.policy.canary_enabled
+            and profile.produces_confidentiality >= Confidentiality.CONFIDENTIAL
+        ):
+            tracked_fps = self.canary.absorb_tool_output(error_payload, source_tool=tool_name)
 
         return self.label, tracked_fps
